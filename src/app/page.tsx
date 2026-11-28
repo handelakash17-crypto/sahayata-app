@@ -1,321 +1,333 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  Volume2,
+  Camera,
+  CameraOff,
+  MessageSquare,
   Mic,
   MicOff,
-  Send,
-  Sparkles,
-  AlertTriangle,
-  Globe,
   Plus,
+  Search,
+  Sparkles,
+  Volume2,
 } from "lucide-react";
+import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
+import {
+  classifyHandGesture,
+  GESTURE_LABELS,
+  type GestureKey,
+} from "@/lib/handGesture";
 
 type LangCode = "en" | "bn" | "hi";
-type Category = "All" | "Basic" | "Medical" | "Travel" | "Custom";
 
-type PhraseCard = {
+interface PhraseCard {
   id: string;
-  emoji: string;
-  category: Exclude<Category, "All">;
-  labels: Record<LangCode, string>;
-  urgent?: boolean;
-};
+  category: string;
+  phrases: Record<LangCode, string>;
+}
 
 const LANG_CONFIG: Record<
   LangCode,
-  { name: string; speechCode: string; placeholder: string; prompt: string }
+  { name: string; speechLang: string; label: string }
 > = {
-  en: {
-    name: "English",
-    speechCode: "en-US",
-    placeholder: "Type anything to speak aloud...",
-    prompt: "Tap a phrase card or type below",
-  },
-  bn: {
-    name: "বাংলা",
-    speechCode: "bn-IN",
-    placeholder: "যা বলতে চান তা লিখুন...",
-    prompt: "কার্ডে ট্যাপ করুন বা নিচে লিখুন",
-  },
-  hi: {
-    name: "हिन्दी",
-    speechCode: "hi-IN",
-    placeholder: "जो बोलना चाहते हैं यहाँ लिखें...",
-    prompt: "कार्ड पर टैप करें या नीचे लिखें",
-  },
+  en: { name: "English", speechLang: "en-US", label: "EN" },
+  bn: { name: "বাংলা", speechLang: "bn-IN", label: "BN" },
+  hi: { name: "हिन्दी", speechLang: "hi-IN", label: "HI" },
 };
 
-const INITIAL_PHRASES: PhraseCard[] = [
-  // Basic
+const DEFAULT_CARDS: PhraseCard[] = [
   {
     id: "1",
-    emoji: "💧",
-    category: "Basic",
-    labels: { en: "I need water", bn: "আমার জল লাগবে", hi: "मुझे पानी चाहिए" },
+    category: "Urgent",
+    phrases: {
+      en: "Please help me, I need urgent assistance",
+      bn: "দয়া করে আমাকে সাহায্য করুন, আমার জরুরি সাহায্য দরকার",
+      hi: "कृपया मेरी मदद करें, मुझे तुरंत सहायता चाहिए",
+    },
   },
   {
     id: "2",
-    emoji: "🍚",
-    category: "Basic",
-    labels: { en: "I am hungry", bn: "আমার খিদে পেয়েছে", hi: "मुझे भूख लगी है" },
+    category: "Daily Needs",
+    phrases: {
+      en: "I need a glass of water please",
+      bn: "আমার এক গ্লাস জল লাগবে",
+      hi: "मुझे एक गिलास पानी चाहिए",
+    },
   },
   {
     id: "3",
-    emoji: "✅",
-    category: "Basic",
-    labels: { en: "Yes, okay", bn: "হ্যাঁ, ঠিক আছে", hi: "हाँ, ठीक है" },
+    category: "Polite",
+    phrases: {
+      en: "Thank you so much for your help",
+      bn: "আপনার সাহায্যের জন্য অনেক ধন্যবাদ",
+      hi: "आपकी मदद के लिए बहुत-बहुत धन्यवाद",
+    },
   },
   {
     id: "4",
-    emoji: "❌",
-    category: "Basic",
-    labels: { en: "No, thank you", bn: "না, ধন্যবাদ", hi: "नहीं, धन्यवाद" },
-  },
-  {
-    id: "5",
-    emoji: "🚻",
-    category: "Basic",
-    labels: {
-      en: "I need to use the washroom",
-      bn: "ওয়াশরুমে যেতে হবে",
-      hi: "मुझे वॉशरूम जाना है",
-    },
-  },
-  {
-    id: "6",
-    emoji: "🙏",
-    category: "Basic",
-    labels: { en: "Thank you", bn: "ধন্যবাদ", hi: "धन्यवाद" },
-  },
-  {
-    id: "7",
-    emoji: "🔁",
-    category: "Basic",
-    labels: {
-      en: "Please repeat slowly",
-      bn: "দয়া করে ধীরে আবার বলুন",
-      hi: "कृपया धीरे से दोहराएँ",
-    },
-  },
-  {
-    id: "8",
-    emoji: "🚨",
-    category: "Basic",
-    labels: {
-      en: "Please help me, emergency!",
-      bn: "আমাকে সাহায্য করুন, জরুরি!",
-      hi: "कृपया मेरी मदद करें, इमरजेंसी है!",
-    },
-    urgent: true,
-  },
-
-  // Medical
-  {
-    id: "9",
-    emoji: "🩺",
-    category: "Medical",
-    labels: {
-      en: "I am not feeling well",
-      bn: "আমার শরীর ভালো লাগছে না",
-      hi: "मेरी तबीयत ठीक नहीं है",
-    },
-  },
-  {
-    id: "10",
-    emoji: "💊",
-    category: "Medical",
-    labels: {
-      en: "I need my medicine",
-      bn: "আমার ওষুধ লাগবে",
-      hi: "मुझे अपनी दवाई चाहिए",
-    },
-  },
-  {
-    id: "11",
-    emoji: "🤕",
-    category: "Medical",
-    labels: {
-      en: "I have pain",
-      bn: "আমার ব্যথা করছে",
-      hi: "मुझे दर्द हो रहा है",
-    },
-  },
-  {
-    id: "12",
-    emoji: "🏥",
-    category: "Medical",
-    labels: {
-      en: "Please take me to a doctor",
-      bn: "দয়া করে ডাক্তারের কাছে নিয়ে চলুন",
-      hi: "कृपया मुझे डॉक्टर के पास ले चलें",
-    },
-    urgent: true,
-  },
-
-  // Travel
-  {
-    id: "13",
-    emoji: "🚌",
-    category: "Travel",
-    labels: {
-      en: "Where is the bus or auto stand?",
-      bn: "বাস বা অটো স্ট্যান্ড কোথায়?",
-      hi: "बस या ऑटो स्टैंड कहाँ है?",
-    },
-  },
-  {
-    id: "14",
-    emoji: "🛑",
-    category: "Travel",
-    labels: {
-      en: "Please stop here",
-      bn: "দয়া করে এখানে থামুন",
-      hi: "कृपया यहाँ रोकें",
-    },
-  },
-  {
-    id: "15",
-    emoji: "🔋",
-    category: "Travel",
-    labels: {
-      en: "My phone battery is low",
-      bn: "আমার ফোনের চার্জ খুব কম",
-      hi: "मेरे फोन की बैटरी कम है",
-    },
-  },
-  {
-    id: "16",
-    emoji: "🏠",
-    category: "Travel",
-    labels: {
-      en: "I want to go home",
-      bn: "আমি বাড়ি যেতে চাই",
-      hi: "मैं घर जाना चाहता हूँ",
+    category: "Clarification",
+    phrases: {
+      en: "Please speak slowly or write it down",
+      bn: "দয়া করে ধীরে বলুন বা লিখে দিন",
+      hi: "कृपया धीरे बोलें या लिखकर दें",
     },
   },
 ];
 
-const CATEGORIES: Category[] = ["All", "Basic", "Medical", "Travel", "Custom"];
+const CATEGORIES = ["All", "Urgent", "Daily Needs", "Polite", "Clarification", "Custom"];
 
-export default function AccessibilityBridge() {
+export default function SahayataBridgePage() {
   const [lang, setLang] = useState<LangCode>("en");
-  const [selectedCategory, setSelectedCategory] = useState<Category>("All");
-  const [phrases, setPhrases] = useState<PhraseCard[]>(INITIAL_PHRASES);
-  const [newPhraseText, setNewPhraseText] = useState("");
-  const [activeDisplay, setActiveDisplay] = useState(LANG_CONFIG.en.prompt);
+  const [selectedCategory, setSelectedCategory] = useState("All");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [cards, setCards] = useState<PhraseCard[]>(DEFAULT_CARDS);
+
   const [customText, setCustomText] = useState("");
+  const [customCategory, setCustomCategory] = useState("Custom");
+
   const [isListening, setIsListening] = useState(false);
-  const [liveCaption, setLiveCaption] = useState("");
+  const [captions, setCaptions] = useState<string[]>([]);
+
+  const [isCameraOn, setIsCameraOn] = useState(false);
+  const [isLoadingCamera, setIsLoadingCamera] = useState(false);
+  const [cameraError, setCameraError] = useState("");
+  const [detectedGesture, setDetectedGesture] = useState<GestureKey | null>(null);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recognitionRef = useRef<any>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const handLandmarkerRef = useRef<HandLandmarker | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const lastTimestampRef = useRef<number>(-1);
+  const lastSpokenRef = useRef<{ gesture: GestureKey | null; time: number }>({
+    gesture: null,
+    time: 0,
+  });
 
-  const handleLanguageChange = (nextLang: LangCode) => {
-    setLang(nextLang);
-    setActiveDisplay(LANG_CONFIG[nextLang].prompt);
-  };
-
-  const speakText = (text: string, speakLang: LangCode = lang) => {
-    setActiveDisplay(text);
+  const speakText = (text: string, targetLang: LangCode = lang) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = LANG_CONFIG[speakLang].speechCode;
-    utterance.rate = 0.95;
+    utterance.lang = LANG_CONFIG[targetLang].speechLang;
     window.speechSynthesis.speak(utterance);
   };
 
-  const handleAddCustomPhrase = (e: React.FormEvent) => {
+  const handleAddCard = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = newPhraseText.trim();
+    const trimmed = customText.trim();
     if (!trimmed) return;
 
-    const created: PhraseCard = {
-      id: `custom-${Date.now()}`,
-      emoji: "⭐",
-      category: "Custom",
-      labels: {
+    const newCard: PhraseCard = {
+      id: Date.now().toString(),
+      category: customCategory,
+      phrases: {
         en: trimmed,
         bn: trimmed,
         hi: trimmed,
       },
     };
 
-    setPhrases((prev) => [created, ...prev]);
-    setNewPhraseText("");
-    setSelectedCategory("Custom");
+    setCards((prev) => [newCard, ...prev]);
+    setCustomText("");
     speakText(trimmed, lang);
   };
 
-  const toggleListening = () => {
+  const toggleLiveCaptions = () => {
     if (typeof window === "undefined") return;
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
-    if (!SpeechRecognition) {
-      alert("Live Captions is not supported in this browser. Try Google Chrome or Edge.");
-      return;
-    }
-
-    if (isListening && recognitionRef.current) {
-      recognitionRef.current.stop();
+    if (isListening) {
+      recognitionRef.current?.stop();
       setIsListening(false);
       return;
     }
 
-    const recognition = new SpeechRecognition();
-    recognition.lang = LANG_CONFIG[lang].speechCode;
-    recognition.continuous = true;
-    recognition.interimResults = true;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const SpeechRecognitionCtor =
+      (window as any).SpeechRecognition ||
+      (window as any).webkitSpeechRecognition;
 
+    if (!SpeechRecognitionCtor) {
+      setCaptions((prev) => [
+        "Live speech recognition is not supported in this browser. Try Chrome.",
+        ...prev,
+      ]);
+      return;
+    }
+
+    const recognition = new SpeechRecognitionCtor();
+    recognition.lang = LANG_CONFIG[lang].speechLang;
+    recognition.interimResults = false;
+    recognition.continuous = true;
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     recognition.onresult = (event: any) => {
-      let transcript = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        transcript += event.results[i][0].transcript;
+      const lastResult = event.results[event.results.length - 1];
+      const transcript = lastResult?.[0]?.transcript?.trim();
+      if (transcript) {
+        setCaptions((prev) => [transcript, ...prev.slice(0, 14)]);
       }
-      setLiveCaption(transcript);
     };
 
-    recognition.onerror = () => setIsListening(false);
-    recognition.onend = () => setIsListening(false);
+    recognition.onerror = () => {
+      setIsListening(false);
+    };
 
-    recognition.start();
+    recognition.onend = () => {
+      setIsListening(false);
+    };
+
     recognitionRef.current = recognition;
+    recognition.start();
     setIsListening(true);
   };
 
-  const handleSendCustom = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customText.trim()) return;
-    speakText(customText.trim(), lang);
-    setCustomText("");
+  const stopCamera = () => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    lastTimestampRef.current = -1;
+    setIsCameraOn(false);
+    setIsLoadingCamera(false);
+    setDetectedGesture(null);
   };
 
-  const visiblePhrases =
-    selectedCategory === "All"
-      ? phrases
-      : phrases.filter((item) => item.category === selectedCategory);
+  const detectLoop = () => {
+    const video = videoRef.current;
+    const landmarker = handLandmarkerRef.current;
+    if (!video || !landmarker || video.readyState < 2) {
+      rafRef.current = requestAnimationFrame(detectLoop);
+      return;
+    }
+
+    try {
+      const nowMs = Math.floor(performance.now());
+      if (nowMs > lastTimestampRef.current) {
+        lastTimestampRef.current = nowMs;
+        const result = landmarker.detectForVideo(video, nowMs);
+        const firstHand = result.landmarks?.[0];
+        const gesture = firstHand ? classifyHandGesture(firstHand) : null;
+        setDetectedGesture(gesture);
+
+        if (gesture) {
+          const now = Date.now();
+          const sameGestureRecently =
+            lastSpokenRef.current.gesture === gesture &&
+            now - lastSpokenRef.current.time < 3000;
+          const anyGestureRecently = now - lastSpokenRef.current.time < 1800;
+
+          if (!sameGestureRecently && !anyGestureRecently) {
+            lastSpokenRef.current = { gesture, time: now };
+            speakText(GESTURE_LABELS[gesture].phrases[lang], lang);
+          }
+        }
+      }
+    } catch {
+      // Ignore transient frame errors while video stream warms up
+    }
+
+    rafRef.current = requestAnimationFrame(detectLoop);
+  };
+
+  const toggleCamera = async () => {
+    if (isCameraOn) {
+      stopCamera();
+      return;
+    }
+
+    setCameraError("");
+    setIsLoadingCamera(true);
+    try {
+      if (!handLandmarkerRef.current) {
+        const vision = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm"
+        );
+        handLandmarkerRef.current = await HandLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath:
+              "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+            delegate: "CPU",
+          },
+          runningMode: "VIDEO",
+          numHands: 1,
+          minHandDetectionConfidence: 0.5,
+        });
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: 640, height: 480 },
+        audio: false,
+      });
+      streamRef.current = stream;
+
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+      }
+
+      lastTimestampRef.current = -1;
+      setIsCameraOn(true);
+      setIsLoadingCamera(false);
+      rafRef.current = requestAnimationFrame(detectLoop);
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : "Webcam access failed or model blocked. Please allow camera permission and check network.";
+      setCameraError(message);
+      stopCamera();
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopCamera();
+      recognitionRef.current?.stop();
+    };
+  }, []);
+
+  const filteredCards = cards.filter((card) => {
+    const matchesCategory =
+      selectedCategory === "All" || card.category === selectedCategory;
+    const text = card.phrases[lang].toLowerCase();
+    const matchesQuery =
+      !searchQuery.trim() || text.includes(searchQuery.trim().toLowerCase());
+    return matchesCategory && matchesQuery;
+  });
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white p-4 md:p-8 max-w-5xl mx-auto">
-      <header className="flex flex-wrap items-center justify-between gap-3 mb-6">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold tracking-tight flex items-center gap-2">
-            <Sparkles className="text-amber-400 w-6 h-6" />
-            Sahayata Bridge
-          </h1>
-          <p className="text-slate-400 text-sm">Speech & Hearing Accessibility App</p>
+    <main className="min-h-screen bg-slate-950 text-white px-4 py-6 max-w-5xl mx-auto">
+      {/* Header */}
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-indigo-600 flex items-center justify-center">
+            <Sparkles className="w-6 h-6 text-white" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">Sahayata Bridge</h1>
+            <p className="text-xs text-slate-400">
+              Speech &amp; hearing accessibility communication bridge
+            </p>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
-          <Globe className="w-4 h-4 text-slate-400 ml-2 mr-1" />
+        {/* Language Switcher */}
+        <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 p-1.5 rounded-xl">
           {(Object.keys(LANG_CONFIG) as LangCode[]).map((code) => (
             <button
               key={code}
-              onClick={() => handleLanguageChange(code)}
+              type="button"
+              onClick={() => setLang(code)}
               className={`px-3 py-1.5 rounded-lg text-sm font-semibold transition ${
-                lang === code ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-white"
+                lang === code
+                  ? "bg-indigo-600 text-white"
+                  : "text-slate-300 hover:bg-slate-800"
               }`}
             >
               {LANG_CONFIG[code].name}
@@ -324,139 +336,251 @@ export default function AccessibilityBridge() {
         </div>
       </header>
 
-      <section className="bg-slate-900 border-2 border-indigo-500/50 rounded-2xl p-6 mb-6 shadow-lg">
-        <div className="flex items-center justify-between text-xs uppercase tracking-wider text-indigo-400 mb-2">
-          <span>Active Output ({LANG_CONFIG[lang].name})</span>
-          <button
-            onClick={() => speakText(activeDisplay, lang)}
-            className="flex items-center gap-1 bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1 rounded-lg"
-          >
-            <Volume2 className="w-4 h-4" /> Speak Again
-          </button>
+      {/* Search & Category Filter */}
+      <section className="mt-6 space-y-4">
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search phrases..."
+            className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+          />
         </div>
-        <p className="text-2xl md:text-4xl font-bold leading-snug text-white break-words">
-          {activeDisplay}
-        </p>
+
+        <div className="flex flex-wrap gap-2">
+          {CATEGORIES.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setSelectedCategory(cat)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${
+                selectedCategory === cat
+                  ? "bg-indigo-600 border-indigo-500 text-white"
+                  : "bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700"
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
       </section>
 
-      {/* Category Filter + Add Custom Phrase */}
-      <section className="mb-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-          <div className="flex flex-wrap gap-2">
-            {CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-3.5 py-1.5 rounded-xl text-sm font-semibold border transition ${
-                  selectedCategory === cat
-                    ? "bg-indigo-600 border-indigo-500 text-white"
-                    : "bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700"
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-
-          <form onSubmit={handleAddCustomPhrase} className="flex gap-2 w-full sm:w-auto">
-            <input
-              type="text"
-              value={newPhraseText}
-              onChange={(e) => setNewPhraseText(e.target.value)}
-              placeholder="Save a new phrase card..."
-              className="flex-1 sm:w-56 bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-sm focus:outline-none focus:border-indigo-500"
-            />
+      {/* Phrase Cards Grid */}
+      <section className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {filteredCards.map((card) => {
+          const phrase = card.phrases[lang];
+          return (
             <button
-              type="submit"
-              className="bg-amber-500 hover:bg-amber-400 text-slate-950 px-3 py-1.5 rounded-xl text-sm font-semibold flex items-center gap-1"
+              key={card.id}
+              type="button"
+              onClick={() => speakText(phrase, lang)}
+              className="group text-left bg-slate-900 hover:bg-slate-900/90 border border-slate-800 hover:border-indigo-500/60 rounded-2xl p-5 transition flex flex-col justify-between gap-4"
             >
-              <Plus className="w-4 h-4" /> Add Card
+              <div>
+                <span className="inline-block text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-md bg-slate-800 text-indigo-300 mb-3">
+                  {card.category}
+                </span>
+                <p className="text-lg font-semibold leading-snug text-white">
+                  {phrase}
+                </p>
+              </div>
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>Tap to speak ({LANG_CONFIG[lang].name})</span>
+                <Volume2 className="w-4 h-4 text-indigo-400 group-hover:scale-110 transition" />
+              </div>
             </button>
-          </form>
+          );
+        })}
+      </section>
+
+      {/* Add Custom Phrase */}
+      <section className="bg-slate-900 border border-slate-800 rounded-2xl p-5 mt-8">
+        <h2 className="font-bold text-lg mb-3 flex items-center gap-2">
+          <MessageSquare className="w-5 h-5 text-indigo-400" />
+          Add Custom Phrase Card
+        </h2>
+        <form onSubmit={handleAddCard} className="flex flex-col sm:flex-row gap-3">
+          <input
+            type="text"
+            value={customText}
+            onChange={(e) => setCustomText(e.target.value)}
+            placeholder="Type a custom phrase..."
+            className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+          />
+          <select
+            value={customCategory}
+            onChange={(e) => setCustomCategory(e.target.value)}
+            className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
+          >
+            {CATEGORIES.filter((c) => c !== "All").map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+          <button
+            type="submit"
+            className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-4 py-2.5 rounded-xl flex items-center justify-center gap-2 text-sm transition"
+          >
+            <Plus className="w-4 h-4" />
+            Add &amp; Speak
+          </button>
+        </form>
+      </section>
+
+      {/* Live Captions */}
+      <section className="bg-slate-900 border border-slate-800 rounded-2xl p-5 mt-8">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div>
+            <h2 className="font-bold text-lg">Live Captions</h2>
+            <p className="text-xs text-slate-400">
+              Convert spoken words into readable text ({LANG_CONFIG[lang].name})
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={toggleLiveCaptions}
+            className={`px-4 py-2.5 rounded-xl font-semibold flex items-center gap-2 text-sm transition ${
+              isListening
+                ? "bg-red-600 hover:bg-red-500 text-white"
+                : "bg-indigo-600 hover:bg-indigo-500 text-white"
+            }`}
+          >
+            {isListening ? (
+              <>
+                <MicOff className="w-4 h-4" />
+                Stop Listening
+              </>
+            ) : (
+              <>
+                <Mic className="w-4 h-4" />
+                Start Listening
+              </>
+            )}
+          </button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {visiblePhrases.length === 0 ? (
-            <div className="col-span-full bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center text-slate-400">
-              No cards in this category yet. Add a custom card above!
-            </div>
+        <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 min-h-[110px] space-y-2">
+          {captions.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              No captions yet. Click &ldquo;Start Listening&rdquo; to see live speech text.
+            </p>
           ) : (
-            visiblePhrases.map((item) => {
-              const phrase = item.labels[lang];
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => speakText(phrase, lang)}
-                  className={`p-4 rounded-2xl border text-left transition active:scale-95 flex flex-col justify-between min-h-[115px] ${
-                    item.urgent
-                      ? "bg-red-950/60 border-red-500/60 hover:bg-red-900/60"
-                      : "bg-slate-900 border-slate-800 hover:border-indigo-500"
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-3xl">{item.emoji}</span>
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
-                      {item.category}
-                    </span>
-                  </div>
-                  <span className="font-semibold text-base leading-snug flex items-center gap-1">
-                    {item.urgent && <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />}
-                    {phrase}
-                  </span>
-                </button>
-              );
-            })
+            captions.map((line, idx) => (
+              <p
+                key={`${idx}-${line}`}
+                className={
+                  idx === 0
+                    ? "text-base font-semibold text-white"
+                    : "text-sm text-slate-400"
+                }
+              >
+                {line}
+              </p>
+            ))
           )}
         </div>
       </section>
 
-      {/* Instant Type-to-Speak */}
-      <form onSubmit={handleSendCustom} className="flex gap-2 mb-8">
-        <input
-          type="text"
-          value={customText}
-          onChange={(e) => setCustomText(e.target.value)}
-          placeholder={LANG_CONFIG[lang].placeholder}
-          className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-lg focus:outline-none focus:border-indigo-500"
-        />
-        <button
-          type="submit"
-          className="bg-indigo-600 hover:bg-indigo-500 px-5 py-3 rounded-xl font-semibold flex items-center gap-2"
-        >
-          <Send className="w-5 h-5" />
-          <span>Speak</span>
-        </button>
-      </form>
-
-      {/* Live Captions */}
-      <section className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-        <div className="flex items-center justify-between mb-3">
+      {/* Camera Hand Gesture (v1 Core Gestures) */}
+      <section className="bg-slate-900 border border-slate-800 rounded-2xl p-5 mt-8">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
-            <h2 className="font-bold text-lg">Live Captions</h2>
+            <h2 className="font-bold text-lg">Camera Hand Gesture</h2>
             <p className="text-xs text-slate-400">
-              Real-time captions for nearby speech ({LANG_CONFIG[lang].name})
+              Show a hand gesture to speak ({LANG_CONFIG[lang].name})
             </p>
           </div>
           <button
-            onClick={toggleListening}
-            className={`px-4 py-2.5 rounded-xl font-semibold flex items-center gap-2 transition ${
-              isListening
-                ? "bg-red-600 hover:bg-red-500 text-white animate-pulse"
-                : "bg-emerald-600 hover:bg-emerald-500 text-white"
+            type="button"
+            disabled={isLoadingCamera}
+            onClick={toggleCamera}
+            className={`px-4 py-2.5 rounded-xl font-semibold flex items-center gap-2 text-sm transition disabled:opacity-60 ${
+              isCameraOn
+                ? "bg-red-600 hover:bg-red-500 text-white"
+                : "bg-indigo-600 hover:bg-indigo-500 text-white"
             }`}
           >
-            {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-            {isListening ? "Stop Mic" : "Start Listening"}
+            {isCameraOn ? (
+              <>
+                <CameraOff className="w-5 h-5" />
+                Stop Camera
+              </>
+            ) : (
+              <>
+                <Camera className="w-5 h-5" />
+                {isLoadingCamera ? "Loading Camera..." : "Start Camera"}
+              </>
+            )}
           </button>
         </div>
 
-        <div className="min-h-[90px] bg-slate-950 rounded-xl p-4 border border-slate-800 flex items-center">
-          <p className="text-xl md:text-2xl font-medium text-emerald-300">
-            {liveCaption ||
-              (isListening
-                ? "Listening... speak now"
-                : "Captions will appear here when mic is on")}
+        {cameraError && (
+          <p className="text-sm text-amber-300 bg-amber-950/50 border border-amber-700/50 rounded-xl p-3 mb-3">
+            {cameraError}
           </p>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+          <div className="relative bg-slate-950 border border-slate-800 rounded-xl overflow-hidden aspect-video flex items-center justify-center">
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              className={`w-full h-full object-cover -scale-x-100 ${
+                isCameraOn ? "block" : "hidden"
+              }`}
+            />
+            {!isCameraOn && (
+              <p className="text-slate-400 text-sm px-4 text-center">
+                {isLoadingCamera
+                  ? "Starting camera & loading hand model..."
+                  : 'Camera is off. Click "Start Camera" and allow webcam access.'}
+              </p>
+            )}
+          </div>
+
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs uppercase tracking-wider text-slate-400">
+                Detected Gesture
+              </span>
+              <span className="text-sm font-semibold text-indigo-300">
+                {detectedGesture
+                  ? `${GESTURE_LABELS[detectedGesture].emoji} ${GESTURE_LABELS[detectedGesture].name}`
+                  : "None"}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2">
+              {(Object.keys(GESTURE_LABELS) as GestureKey[]).map((key) => {
+                const g = GESTURE_LABELS[key];
+                const phrase = g.phrases[lang];
+                const isMatched = detectedGesture === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => speakText(phrase, lang)}
+                    className={`flex items-center justify-between text-left px-3 py-2 rounded-xl border text-sm transition ${
+                      isMatched
+                        ? "bg-indigo-950/80 border-indigo-400 text-white"
+                        : "bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700"
+                    }`}
+                  >
+                    <span className="font-medium">
+                      {g.emoji} {g.name}
+                    </span>
+                    <span className="text-xs text-slate-400 truncate max-w-[190px]">
+                      {phrase}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </section>
     </main>
